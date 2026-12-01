@@ -142,6 +142,32 @@
       height: 220px;
     }
 
+    .trend-chart-wrapper {
+      height: 340px;
+    }
+
+    .trend-note {
+      margin: 14px 0 0;
+      color: #64748b;
+      font-size: 13px;
+      line-height: 1.5;
+    }
+
+    .trend-point-note {
+      margin-top: 8px;
+      color: #64748b;
+      font-size: 12px;
+    }
+
+    .trend-point-marker {
+      display: inline-block;
+      width: 9px;
+      height: 9px;
+      margin-right: 6px;
+      border-radius: 50%;
+      background: #ea580c;
+    }
+
     .open-age-table {
       margin-top: 20px;
       overflow-x: auto;
@@ -432,6 +458,19 @@
       </div>
     </div>
 
+    <!-- Tren median waktu proses -->
+    <div class="panel">
+      <h2>Tren median waktu proses</h2>
+      <div class="chart-wrapper trend-chart-wrapper">
+        <canvas id="quarterlyTrendChart"></canvas>
+      </div>
+      <p class="trend-note">Triwulan dengan banyak dosir terbuka belum dapat dibandingkan, karena dosir yang sudah selesai cenderung dosir yang cepat.</p>
+      <div class="trend-point-note">
+        <span class="trend-point-marker" aria-hidden="true"></span>
+        Titik oranye menandakan lebih dari 20% dosir masih terbuka.
+      </div>
+    </div>
+
     <!-- Tabel detail dosir -->
     <div class="table-panel">
       <div class="table-header">
@@ -492,6 +531,7 @@
     let currentPage = 1;
     let processChart = null;
     let openAgeChart = null;
+    let quarterlyTrendChart = null;
 
 
     // =========================================================
@@ -980,6 +1020,137 @@
           `;
     }
 
+    function getQuarterLabel(dateValue) {
+      const match = /^(\d{4})-(\d{2})-\d{2}$/.exec(dateValue || "");
+      if (!match) return null;
+
+      const month = Number(match[2]);
+      if (month < 1 || month > 12) return null;
+
+      return match[1] + "-TW" + Math.ceil(month / 3);
+    }
+
+    function prepareQuarterlyTrendData() {
+      const quarters = new Map();
+
+      dashboardData.forEach(row => {
+        const label = getQuarterLabel(row.tgl_diterima);
+        if (!label) return;
+
+        if (!quarters.has(label)) {
+          quarters.set(label, {
+            completed: 0,
+            open: 0,
+            completionValues: []
+          });
+        }
+
+        const quarter = quarters.get(label);
+
+        if (isCompleted(row)) quarter.completed++;
+        if (isOpen(row)) quarter.open++;
+
+        if (isIncludedInProcessChart(row)) {
+          const total = toNumber(row.hari_total);
+          if (total > 0) quarter.completionValues.push(total);
+        }
+      });
+
+      const labels = [...quarters.keys()].sort();
+
+      return {
+        labels,
+        medians: labels.map(label => {
+          const values = quarters.get(label).completionValues;
+          return values.length ? calculateMedian(values) : null;
+        }),
+        completed: labels.map(label => quarters.get(label).completed),
+        open: labels.map(label => quarters.get(label).open)
+      };
+    }
+
+    function renderQuarterlyTrend() {
+      const trendData = prepareQuarterlyTrendData();
+      const pointColors = trendData.labels.map((_, index) => {
+        const total = trendData.completed[index] + trendData.open[index];
+        return total > 0 && trendData.open[index] / total > 0.2
+          ? "#EA580C"
+          : "#2563EB";
+      });
+
+      if (quarterlyTrendChart) {
+        quarterlyTrendChart.destroy();
+      }
+
+      quarterlyTrendChart = new Chart(
+        document.getElementById("quarterlyTrendChart"),
+        {
+          type: "line",
+          data: {
+            labels: trendData.labels,
+            datasets: [{
+              label: "Median hari_total",
+              data: trendData.medians,
+              borderColor: "#2563EB",
+              backgroundColor: "rgba(37, 99, 235, 0.12)",
+              pointBackgroundColor: pointColors,
+              pointBorderColor: pointColors,
+              pointRadius: 4,
+              pointHoverRadius: 6,
+              borderWidth: 2,
+              tension: 0.25,
+              spanGaps: false
+            }]
+          },
+          options: {
+            responsive: true,
+            maintainAspectRatio: false,
+            interaction: {
+              mode: "index",
+              intersect: false
+            },
+            plugins: {
+              legend: {
+                display: false
+              },
+              tooltip: {
+                callbacks: {
+                  label: context =>
+                    "Median hari_total: " +
+                    formatNumber(context.parsed.y) +
+                    " hari",
+                  afterBody: contexts => {
+                    const quarterIndex = contexts[0].dataIndex;
+                    return [
+                      "Dosir selesai: " +
+                        formatNumber(trendData.completed[quarterIndex]),
+                      "Dosir terbuka: " +
+                        formatNumber(trendData.open[quarterIndex])
+                    ];
+                  }
+                }
+              }
+            },
+            scales: {
+              x: {
+                title: {
+                  display: true,
+                  text: "Triwulan tanggal diterima"
+                }
+              },
+              y: {
+                beginAtZero: true,
+                title: {
+                  display: true,
+                  text: "Median hari_total (hari)"
+                }
+              }
+            }
+          }
+        }
+      );
+    }
+
 
     // =========================================================
     // 7. FILTER DASHBOARD DAN PENCARIAN TABEL
@@ -1026,6 +1197,7 @@
       renderSummary();
       renderProcessChart();
       renderOpenAge();
+      renderQuarterlyTrend();
       renderTable();
     }
 
