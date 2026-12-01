@@ -46,6 +46,33 @@
       font-size: 14px;
     }
 
+    .filters {
+      display: grid;
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+      gap: 14px;
+      margin-top: 18px;
+    }
+
+    .filter-field {
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+      color: #475569;
+      font-size: 13px;
+      font-weight: 600;
+    }
+
+    .filter-field select {
+      width: 100%;
+      padding: 10px 12px;
+      border: 1px solid #cbd5e1;
+      border-radius: 8px;
+      background: white;
+      color: #1e293b;
+      font: inherit;
+      font-weight: 400;
+    }
+
     /* Kartu ringkasan */
     .cards {
       display: grid;
@@ -262,6 +289,10 @@
       .container {
         padding: 18px;
       }
+
+      .filters {
+        grid-template-columns: 1fr;
+      }
     }
 
     @media (max-width: 520px) {
@@ -291,6 +322,26 @@
     <div class="header">
       <h1>Dashboard Monitoring Perizinan Produk</h1>
       <div class="subtitle">Data dummy · tanggal acuan 10 November 2026</div>
+      <div class="filters" aria-label="Filter dashboard">
+        <label class="filter-field" for="jenisLayananFilter">
+          Jenis Layanan
+          <select id="jenisLayananFilter">
+            <option value="">Semua</option>
+          </select>
+        </label>
+        <label class="filter-field" for="jenisPerusahaanFilter">
+          Jenis Perusahaan
+          <select id="jenisPerusahaanFilter">
+            <option value="">Semua</option>
+          </select>
+        </label>
+        <label class="filter-field" for="analisFilter">
+          Analis
+          <select id="analisFilter">
+            <option value="">Semua</option>
+          </select>
+        </label>
+      </div>
     </div>
 
     <!-- Kartu angka utama -->
@@ -384,6 +435,7 @@
 
     // Menyimpan seluruh data dan status tampilan
     let allData = [];
+    let dashboardData = [];
     let filteredData = [];
     let currentPage = 1;
     let processChart = null;
@@ -497,11 +549,11 @@
         // Menghapus baris yang tidak memiliki ID dosir
         allData = allData.filter(row => row.id_dosir);
 
-        // Setelah data dimuat, jalankan seluruh dashboard
-        filteredData = [...allData];
-        renderSummary();
-        renderProcessChart();
-        renderTable();
+        // Siapkan pilihan filter dari data yang berhasil dimuat
+        populateFilter("jenisLayananFilter", "jenis_layanan");
+        populateFilter("jenisPerusahaanFilter", "jenis_perusahaan");
+        populateFilter("analisFilter", "analis");
+        applyFilters();
 
       } catch (error) {
         console.error("Gagal memuat CSV:", error);
@@ -525,16 +577,16 @@
 
     function renderSummary() {
       // Dosir masuk: seluruh data yang memiliki ID dosir
-      const totalDosir = allData.length;
+      const totalDosir = dashboardData.length;
 
       // Selesai: status diawali kata "Selesai"
-      const totalSelesai = allData.filter(isCompleted).length;
+      const totalSelesai = dashboardData.filter(isCompleted).length;
 
       // Terbuka: hanya dua status yang ditentukan
-      const totalTerbuka = allData.filter(isOpen).length;
+      const totalTerbuka = dashboardData.filter(isOpen).length;
 
       // Median: hari_total dari status persetujuan dan penolakan
-      const completionValues = allData
+      const completionValues = dashboardData
         .filter(isIncludedInProcessChart)
         .map(row => toNumber(row.hari_total))
         .filter(value => value > 0);
@@ -594,7 +646,7 @@
 
     // Membuat kelompok "Semua layanan" dan setiap jenis layanan
     function prepareChartData() {
-      const completedData = allData.filter(isIncludedInProcessChart);
+      const completedData = dashboardData.filter(isIncludedInProcessChart);
 
       const serviceTypes = [
         ...new Set(
@@ -768,26 +820,58 @@
 
 
     // =========================================================
-    // 7. PENCARIAN TABEL
+    // 7. FILTER DASHBOARD DAN PENCARIAN TABEL
     // =========================================================
 
-    // Mencari kata kunci pada seluruh kolom data
-    document.getElementById("searchInput").addEventListener(
-      "input",
-      function() {
-        const keyword = this.value.toLowerCase().trim();
+    function populateFilter(selectId, field) {
+      const select = document.getElementById(selectId);
+      const values = [
+        ...new Set(allData.map(row => row[field]).filter(value => value))
+      ].sort((a, b) => a.localeCompare(b, "id"));
 
-        filteredData = allData.filter(row => {
-          return Object.values(row).some(value =>
-            String(value ?? "").toLowerCase().includes(keyword)
-          );
-        });
+      values.forEach(value => {
+        const option = document.createElement("option");
+        option.value = value;
+        option.textContent = value;
+        select.appendChild(option);
+      });
+    }
 
-        // Kembali ke halaman pertama setiap kali pencarian berubah
-        currentPage = 1;
-        renderTable();
-      }
-    );
+    function applyFilters() {
+      const selectedValues = {
+        jenis_layanan: document.getElementById("jenisLayananFilter").value,
+        jenis_perusahaan: document.getElementById("jenisPerusahaanFilter").value,
+        analis: document.getElementById("analisFilter").value
+      };
+
+      dashboardData = allData.filter(row =>
+        Object.entries(selectedValues).every(([field, value]) =>
+          !value || row[field] === value
+        )
+      );
+
+      const keyword = document.getElementById("searchInput").value
+        .toLowerCase()
+        .trim();
+
+      filteredData = dashboardData.filter(row =>
+        Object.values(row).some(value =>
+          String(value ?? "").toLowerCase().includes(keyword)
+        )
+      );
+
+      currentPage = 1;
+      renderSummary();
+      renderProcessChart();
+      renderTable();
+    }
+
+    ["jenisLayananFilter", "jenisPerusahaanFilter", "analisFilter"]
+      .forEach(selectId => {
+        document.getElementById(selectId).addEventListener("change", applyFilters);
+      });
+
+    document.getElementById("searchInput").addEventListener("input", applyFilters);
 
 
     // =========================================================
