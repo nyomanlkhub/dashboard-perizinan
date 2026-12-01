@@ -127,6 +127,30 @@
       width: 100%;
     }
 
+    .chart-grid {
+      display: grid;
+      grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr);
+      gap: 24px;
+      margin-bottom: 24px;
+    }
+
+    .chart-grid .panel {
+      margin-bottom: 0;
+    }
+
+    .open-age-chart-wrapper {
+      height: 220px;
+    }
+
+    .open-age-table {
+      margin-top: 20px;
+      overflow-x: auto;
+    }
+
+    .open-age-table table {
+      font-size: 12px;
+    }
+
     /* Panel tabel */
     .table-panel {
       background: #ffffff;
@@ -293,6 +317,10 @@
       .filters {
         grid-template-columns: 1fr;
       }
+
+      .chart-grid {
+        grid-template-columns: 1fr;
+      }
     }
 
     @media (max-width: 520px) {
@@ -371,12 +399,36 @@
       </div>
     </div>
 
-    <!-- Grafik komposisi waktu proses -->
-    <div class="panel">
-      <h2>Komposisi waktu proses</h2>
-      <div id="chartMessage" class="message">Memuat data grafik...</div>
-      <div class="chart-wrapper" id="chartWrapper" style="display:none;">
-        <canvas id="processChart"></canvas>
+    <div class="chart-grid">
+      <!-- Grafik komposisi waktu proses -->
+      <div class="panel">
+        <h2>Komposisi waktu proses</h2>
+        <div id="chartMessage" class="message">Memuat data grafik...</div>
+        <div class="chart-wrapper" id="chartWrapper" style="display:none;">
+          <canvas id="processChart"></canvas>
+        </div>
+      </div>
+
+      <!-- Umur dosir terbuka -->
+      <div class="panel">
+        <h2>Umur dosir terbuka</h2>
+        <div class="chart-wrapper open-age-chart-wrapper">
+          <canvas id="openAgeChart"></canvas>
+        </div>
+        <div class="open-age-table">
+          <table>
+            <thead>
+              <tr>
+                <th>ID Dosir</th>
+                <th>Jenis Layanan</th>
+                <th>Analis</th>
+                <th>Status</th>
+                <th>Umur (Hari Kerja)</th>
+              </tr>
+            </thead>
+            <tbody id="openAgeTableBody"></tbody>
+          </table>
+        </div>
       </div>
     </div>
 
@@ -439,6 +491,7 @@
     let filteredData = [];
     let currentPage = 1;
     let processChart = null;
+    let openAgeChart = null;
 
 
     // =========================================================
@@ -818,6 +871,115 @@
       );
     }
 
+    function renderOpenAge() {
+      const openCases = dashboardData
+        .filter(row =>
+          isOpen(row) &&
+          row.umur_hari_kerja !== "" &&
+          row.umur_hari_kerja !== null &&
+          row.umur_hari_kerja !== undefined
+        )
+        .map(row => ({
+          row,
+          age: toNumber(row.umur_hari_kerja)
+        }));
+
+      const ageGroups = [
+        { label: "0–30", count: 0 },
+        { label: "31–90", count: 0 },
+        { label: "91–180", count: 0 },
+        { label: "Lebih dari 180", count: 0 }
+      ];
+
+      openCases.forEach(({ age }) => {
+        if (age >= 0 && age <= 30) {
+          ageGroups[0].count++;
+        } else if (age <= 90 && age >= 31) {
+          ageGroups[1].count++;
+        } else if (age <= 180 && age >= 91) {
+          ageGroups[2].count++;
+        } else if (age > 180) {
+          ageGroups[3].count++;
+        }
+      });
+
+      if (openAgeChart) {
+        openAgeChart.destroy();
+      }
+
+      openAgeChart = new Chart(
+        document.getElementById("openAgeChart"),
+        {
+          type: "bar",
+          data: {
+            labels: ageGroups.map(group => group.label),
+            datasets: [{
+              label: "Jumlah dosir",
+              data: ageGroups.map(group => group.count),
+              backgroundColor: "#6366F1",
+              borderWidth: 0
+            }]
+          },
+          options: {
+            responsive: true,
+            maintainAspectRatio: false,
+            plugins: {
+              legend: {
+                display: false
+              },
+              tooltip: {
+                callbacks: {
+                  label: context =>
+                    "Jumlah dosir: " + formatNumber(context.parsed.y)
+                }
+              }
+            },
+            scales: {
+              y: {
+                beginAtZero: true,
+                ticks: {
+                  precision: 0
+                },
+                title: {
+                  display: true,
+                  text: "Jumlah dosir"
+                }
+              },
+              x: {
+                title: {
+                  display: true,
+                  text: "Umur (hari kerja)"
+                }
+              }
+            }
+          }
+        }
+      );
+
+      const oldestCases = openCases
+        .sort((a, b) => b.age - a.age)
+        .slice(0, 20);
+
+      const tableBody = document.getElementById("openAgeTableBody");
+      tableBody.innerHTML = oldestCases.length
+        ? oldestCases.map(({ row, age }) => `
+            <tr>
+              <td>${escapeHTML(row.id_dosir)}</td>
+              <td>${escapeHTML(row.jenis_layanan || "-")}</td>
+              <td>${escapeHTML(row.analis || "-")}</td>
+              <td>${escapeHTML(row.status || "-")}</td>
+              <td>${formatNumber(age)}</td>
+            </tr>
+          `).join("")
+        : `
+            <tr>
+              <td colspan="5" style="text-align:center;padding:20px;">
+                Tidak ada dosir terbuka.
+              </td>
+            </tr>
+          `;
+    }
+
 
     // =========================================================
     // 7. FILTER DASHBOARD DAN PENCARIAN TABEL
@@ -863,6 +1025,7 @@
       currentPage = 1;
       renderSummary();
       renderProcessChart();
+      renderOpenAge();
       renderTable();
     }
 
