@@ -330,6 +330,76 @@
       line-height: 1.6;
     }
 
+    /* Peringatan kualitas data */
+    .data-warning {
+      display: none;
+      margin-bottom: 24px;
+      padding: 14px 16px;
+      border: 1px solid #fca5a5;
+      border-left-width: 5px;
+      border-radius: 8px;
+      background: #fff1f2;
+      color: #991b1b;
+      font-size: 14px;
+      font-weight: 600;
+    }
+
+    /* Panel kualitas data */
+    .quality-panel {
+      margin-top: 24px;
+    }
+
+    .quality-grid {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 14px;
+    }
+
+    .quality-rule {
+      min-width: 0;
+      padding: 16px;
+      border: 1px solid #e5eaf0;
+      border-radius: 9px;
+      background: #f8fafc;
+    }
+
+    .quality-rule.has-violation {
+      border-color: #fecaca;
+      background: #fff7f7;
+    }
+
+    .quality-rule-header {
+      display: flex;
+      align-items: baseline;
+      justify-content: space-between;
+      gap: 12px;
+      margin-bottom: 8px;
+    }
+
+    .quality-rule-title {
+      font-size: 14px;
+      font-weight: 700;
+    }
+
+    .quality-count {
+      flex: 0 0 auto;
+      font-size: 13px;
+      font-weight: 700;
+      color: #b91c1c;
+    }
+
+    .quality-ids {
+      margin: 0;
+      color: #475569;
+      font-size: 12px;
+      line-height: 1.7;
+      overflow-wrap: anywhere;
+    }
+
+    .quality-ids.none {
+      color: #64748b;
+    }
+
     /* Penyesuaian untuk layar kecil */
     @media (max-width: 900px) {
       .cards {
@@ -345,6 +415,10 @@
       }
 
       .chart-grid {
+        grid-template-columns: 1fr;
+      }
+
+      .quality-grid {
         grid-template-columns: 1fr;
       }
     }
@@ -397,6 +471,8 @@
         </label>
       </div>
     </div>
+
+    <div id="dataQualityWarning" class="data-warning" role="alert" aria-live="polite"></div>
 
     <!-- Kartu angka utama -->
     <div class="cards">
@@ -508,6 +584,41 @@
       </div>
     </div>
 
+    <!-- Panel pemeriksaan kualitas data -->
+    <div class="panel quality-panel">
+      <h2>Panel kualitas data</h2>
+      <div class="quality-grid" id="qualityGrid">
+        <div class="quality-rule" id="qualityFutureDates">
+          <div class="quality-rule-header">
+            <div class="quality-rule-title">Tanggal setelah 10 November 2026</div>
+            <div class="quality-count">-</div>
+          </div>
+          <p class="quality-ids">Memuat pemeriksaan...</p>
+        </div>
+        <div class="quality-rule" id="qualityStatus">
+          <div class="quality-rule-header">
+            <div class="quality-rule-title">Status tidak sesuai lima status resmi</div>
+            <div class="quality-count">-</div>
+          </div>
+          <p class="quality-ids">Memuat pemeriksaan...</p>
+        </div>
+        <div class="quality-rule" id="qualityCompletedMissingDays">
+          <div class="quality-rule-header">
+            <div class="quality-rule-title">Status diawali "Selesai" tetapi hari_total kosong</div>
+            <div class="quality-count">-</div>
+          </div>
+          <p class="quality-ids">Memuat pemeriksaan...</p>
+        </div>
+        <div class="quality-rule" id="qualityDateOrder">
+          <div class="quality-rule-header">
+            <div class="quality-rule-title">Urutan tanggal tidak berurutan</div>
+            <div class="quality-count">-</div>
+          </div>
+          <p class="quality-ids">Memuat pemeriksaan...</p>
+        </div>
+      </div>
+    </div>
+
   </div>
 
   <script>
@@ -598,6 +709,134 @@
       );
     }
 
+    // =========================================================
+    // PEMERIKSAAN KUALITAS DATA
+    // =========================================================
+
+    const OFFICIAL_STATUSES = new Set([
+      "Selesai (Persetujuan)",
+      "Selesai (Penolakan)",
+      "Selesai (Batal)",
+      "Telah Ditanggapi",
+      "Dalam Proses Analisis"
+    ]);
+
+    const DATE_FIELDS = [
+      "tgl_diterima",
+      "tgl_tanggapan_analis_1",
+      "tgl_tanggapan_terakhir_perusahaan",
+      "tgl_selesai"
+    ];
+
+    function parseISODate(value) {
+      const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(value || "").trim());
+      if (!match) return null;
+
+      const year = Number(match[1]);
+      const month = Number(match[2]);
+      const day = Number(match[3]);
+      const date = new Date(Date.UTC(year, month - 1, day));
+
+      if (
+        date.getUTCFullYear() !== year ||
+        date.getUTCMonth() !== month - 1 ||
+        date.getUTCDate() !== day
+      ) {
+        return null;
+      }
+
+      return date;
+    }
+
+    function renderQualityRule(elementId, ids) {
+      const ruleElement = document.getElementById(elementId);
+      const countElement = ruleElement.querySelector(".quality-count");
+      const idsElement = ruleElement.querySelector(".quality-ids");
+
+      ruleElement.classList.toggle("has-violation", ids.length > 0);
+      countElement.textContent =
+        formatNumber(ids.length) +
+        " baris" +
+        (ids.length === 1 ? "" : "");
+
+      if (ids.length === 0) {
+        idsElement.textContent = "Tidak ada pelanggaran.";
+        idsElement.classList.add("none");
+      } else {
+        idsElement.textContent = ids.join(", ");
+        idsElement.classList.remove("none");
+      }
+    }
+
+    function renderDataQuality() {
+      const futureDateIds = [];
+      const invalidStatusIds = [];
+      const completedMissingDaysIds = [];
+      const dateOrderIds = [];
+      const referenceDate = parseISODate(REFERENCE_DATE);
+
+      allData.forEach(row => {
+        const id = String(row.id_dosir || "").trim();
+
+        const hasFutureDate = DATE_FIELDS.some(field => {
+          const date = parseISODate(row[field]);
+          return date && referenceDate && date > referenceDate;
+        });
+        if (hasFutureDate) futureDateIds.push(id);
+
+        if (!OFFICIAL_STATUSES.has(String(row.status || "").trim())) {
+          invalidStatusIds.push(id);
+        }
+
+        const status = String(row.status || "").trim();
+        const hariTotal = String(row.hari_total || "").trim();
+        if (status.startsWith("Selesai") && hariTotal === "") {
+          completedMissingDaysIds.push(id);
+        }
+
+        const presentDates = DATE_FIELDS
+          .map(field => parseISODate(row[field]))
+          .filter(date => date !== null);
+
+        let dateOrderInvalid = false;
+        for (let index = 1; index < presentDates.length; index++) {
+          if (presentDates[index] < presentDates[index - 1]) {
+            dateOrderInvalid = true;
+            break;
+          }
+        }
+        if (dateOrderInvalid) dateOrderIds.push(id);
+      });
+
+      renderQualityRule("qualityFutureDates", futureDateIds);
+      renderQualityRule("qualityStatus", invalidStatusIds);
+      renderQualityRule(
+        "qualityCompletedMissingDays",
+        completedMissingDaysIds
+      );
+      renderQualityRule("qualityDateOrder", dateOrderIds);
+
+      const totalViolationRows = new Set([
+        ...futureDateIds,
+        ...invalidStatusIds,
+        ...completedMissingDaysIds,
+        ...dateOrderIds
+      ]).size;
+
+      const warningElement = document.getElementById("dataQualityWarning");
+      if (totalViolationRows > 0) {
+        warningElement.textContent =
+          "Peringatan: ditemukan " +
+          formatNumber(totalViolationRows) +
+          " dosir dengan pelanggaran kualitas data.";
+        warningElement.style.display = "block";
+      } else {
+        warningElement.textContent =
+          "Tidak ada pelanggaran kualitas data pada data yang dimuat.";
+        warningElement.style.display = "none";
+      }
+    }
+
 
     // =========================================================
     // 3. MEMUAT CSV
@@ -646,6 +885,7 @@
         populateFilter("jenisLayananFilter", "jenis_layanan");
         populateFilter("jenisPerusahaanFilter", "jenis_perusahaan");
         populateFilter("analisFilter", "analis");
+        renderDataQuality();
         applyFilters();
 
       } catch (error) {
